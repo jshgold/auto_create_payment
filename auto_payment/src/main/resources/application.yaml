@@ -1,3 +1,19 @@
 spring:
   application:
     name: auto_payment
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/mall}
+    username: ${DB_USERNAME:mall}
+    password: ${DB_PASSWORD:mall}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: update
+
+mall:
+  redis:
+    address: ${REDIS_ADDRESS:redis://localhost:6379}
+  jwt:
+    secret: ${JWT_SECRET:change-me-change-me-change-me-change-me-0123456789}
+    access-ttl: 15m
+    refresh-ttl: 14d
