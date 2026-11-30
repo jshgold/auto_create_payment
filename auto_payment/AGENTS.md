@@ -2,8 +2,9 @@
 
 ## 1. 시스템 환경 및 기술 스택
 - **Runtime / Framework:** Java 21, Spring Boot 4.x.x
-- **Persistence:** PostgreSQL 16, Spring Data JPA
-- **Cache & Concurrency:** Redis 7, Redisson 3.x
+- **Persistence:** PostgreSQL 16 (기본 포트: `15432` / MySQL 필요 시 `13306`), Spring Data JPA
+- **Cache & Concurrency:** Redis 7 (기본 포트: `16379`), Redisson 3.x
+- **Application Server Port:** `18080` (기본 포트 충돌 방지를 위해 기본값에 +10000 적용)
 - **Security:** Spring Security, JJWT 0.12.x
 - **Test & Guardrail:** JUnit 5, ArchUnit 1.3.x, Testcontainers (PostgreSQL 16 + Redis 7)
 - **Message Broker:** 없음 (Kafka 도입 금지)
