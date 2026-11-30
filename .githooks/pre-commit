@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+set -euo pipefail
+bash auto_payment/scripts/guard-check.sh
