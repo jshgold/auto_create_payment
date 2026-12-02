@@ -12,7 +12,9 @@ import com.example.mall.port.inventory.InventoryPort;
 import com.example.mall.port.inventory.ProductNotFoundException;
 import com.example.mall.port.inventory.StockChangeCommand;
 import com.example.mall.support.IntegrationTestBase;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -132,6 +134,56 @@ class ProductIntegrationTest extends IntegrationTestBase {
         assertThat(success.get()).isEqualTo(10);
         assertThat(rejected.get()).isEqualTo(20);
         assertThat(stockOf(id)).isZero();
+    }
+
+    @Test
+    void concurrent_100_threads_multi_product_payment_never_oversells_or_deadlocks() throws Exception {
+        String token = registerAndLoginAccessToken();
+        long productA = createProduct(token, "limited-a", 1_000L, 20);
+        long productB = createProduct(token, "limited-b", 2_000L, 20);
+
+        int threads = 100;
+        List<String> orderNumbers = new ArrayList<>(threads);
+        for (int i = 0; i < threads; i++) {
+            long first = (i % 2 == 0) ? productA : productB;
+            long second = (i % 2 == 0) ? productB : productA;
+            orderNumbers.add(createOrder(token, new long[]{first, 1}, new long[]{second, 1}));
+        }
+
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        CountDownLatch start = new CountDownLatch(1);
+        AtomicInteger succeeded = new AtomicInteger();
+        AtomicInteger rejected = new AtomicInteger();
+        AtomicInteger unexpected = new AtomicInteger();
+
+        for (int i = 0; i < threads; i++) {
+            String orderNumber = orderNumbers.get(i);
+            pool.submit(() -> {
+                try {
+                    start.await();
+                    int code = pay(token, "idem-" + UUID.randomUUID(), orderNumber, 3_000L)
+                            .getResponse().getStatus();
+                    if (code == 200) {
+                        succeeded.incrementAndGet();
+                    } else if (code == 400 || code == 409) {
+                        rejected.incrementAndGet();
+                    } else {
+                        unexpected.incrementAndGet();
+                    }
+                } catch (Exception e) {
+                    unexpected.incrementAndGet();
+                }
+            });
+        }
+        start.countDown();
+        pool.shutdown();
+        assertThat(pool.awaitTermination(60, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+
+        assertThat(unexpected.get()).isZero();
+        assertThat(succeeded.get()).isEqualTo(20);
+        assertThat(rejected.get()).isEqualTo(80);
+        assertThat(stockOf(productA)).isZero();
+        assertThat(stockOf(productB)).isZero();
     }
 
     private int stockOf(long productId) {

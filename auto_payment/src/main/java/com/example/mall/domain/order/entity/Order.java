@@ -1,5 +1,6 @@
 package com.example.mall.domain.order.entity;
 
+import com.example.mall.port.order.InvalidOrderStateException;
 import com.example.mall.port.order.OrderStatus;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
@@ -55,6 +56,24 @@ public class Order {
 
     public void addItem(OrderItem item) {
         items.add(item);
+    }
+
+    /** 결제 완료 상태로 전이한다. {@code PENDING_PAYMENT} 상태에서만 허용된다. */
+    public void markPaid() {
+        transitionTo(OrderStatus.PAID);
+    }
+
+    /** 주문 취소 상태로 전이한다. {@code PENDING_PAYMENT} 상태에서만 허용된다. */
+    public void markCanceled() {
+        transitionTo(OrderStatus.CANCELED);
+    }
+
+    private void transitionTo(OrderStatus target) {
+        if (this.status != OrderStatus.PENDING_PAYMENT
+                || (target != OrderStatus.PAID && target != OrderStatus.CANCELED)) {
+            throw new InvalidOrderStateException(this.orderNumber, this.status);
+        }
+        this.status = target;
     }
 
     public Long getId() {

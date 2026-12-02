@@ -9,9 +9,11 @@ import static org.mockito.Mockito.when;
 import com.example.mall.domain.payment.client.PgApproval;
 import com.example.mall.domain.payment.client.PgClient;
 import com.example.mall.domain.payment.client.PgException;
+import com.example.mall.domain.payment.repository.PaymentRepository;
 import com.example.mall.support.IntegrationTestBase;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MvcResult;
 
@@ -19,6 +21,9 @@ class PaymentFailureIntegrationTest extends IntegrationTestBase {
 
     @MockitoBean
     PgClient pgClient;
+
+    @Autowired
+    PaymentRepository paymentRepository;
 
     @Test
     void pg_failure_restores_all_stock_and_cancels_order() throws Exception {
@@ -80,5 +85,23 @@ class PaymentFailureIntegrationTest extends IntegrationTestBase {
         assertThat(result.getResponse().getStatus()).isEqualTo(400);
         verify(pgClient, org.mockito.Mockito.times(1)).approve(any());
         verify(pgClient, never()).cancel(any());
+    }
+
+    @Test
+    void pg_timeout_on_multi_item_order_restores_all_stocks_and_records_no_payment() throws Exception {
+        when(pgClient.approve(any())).thenThrow(new PgException("timeout", new java.net.SocketTimeoutException()));
+        String token = registerAndLoginAccessToken();
+        long a = createProduct(token, "multi-a", 1_000L, 10);
+        long b = createProduct(token, "multi-b", 2_000L, 8);
+        String order = createOrder(token, new long[] {a, 2}, new long[] {b, 3}, new long[] {a, 1});
+
+        MvcResult result = pay(token, UUID.randomUUID().toString(), order, 9_000L);
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(502);
+        assertThat(json(result, "$.code")).isEqualTo("PAYMENT_FAILED");
+        assertThat(orderStatus(token, order)).isEqualTo("CANCELED");
+        assertThat(productStock(token, a)).isEqualTo(10);
+        assertThat(productStock(token, b)).isEqualTo(8);
+        assertThat(paymentRepository.countByOrderNumber(order)).isZero();
     }
 }

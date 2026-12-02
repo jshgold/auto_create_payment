@@ -2,6 +2,7 @@ package com.example.mall.domain.payment;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.example.mall.domain.payment.repository.PaymentRepository;
 import com.example.mall.support.IntegrationTestBase;
 import java.util.ArrayList;
 import java.util.List;
@@ -12,9 +13,13 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.web.servlet.MvcResult;
 
 class PaymentIntegrationTest extends IntegrationTestBase {
+
+    @Autowired
+    PaymentRepository paymentRepository;
 
     @Test
     void successful_payment_marks_order_paid_and_deducts_stock() throws Exception {
@@ -47,6 +52,38 @@ class PaymentIntegrationTest extends IntegrationTestBase {
         assertThat(second.getResponse().getStatus()).isEqualTo(200);
         assertThat(json(second, "$.approvalId")).isEqualTo(json(first, "$.approvalId"));
         assertThat(productStock(token, a)).isEqualTo(7);
+        assertThat(paymentRepository.countByOrderNumber(order)).isEqualTo(1);
+    }
+
+    @Test
+    void concurrent_requests_with_same_idempotency_key_approve_exactly_once() throws Exception {
+        String token = registerAndLoginAccessToken();
+        long a = createProduct(token, "idem-concurrent", 1_000L, 10);
+        String order = createOrder(token, new long[] {a, 2});
+        String key = UUID.randomUUID().toString();
+
+        int threads = 20;
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        CountDownLatch start = new CountDownLatch(1);
+        List<Future<Integer>> futures = new ArrayList<>();
+        for (int i = 0; i < threads; i++) {
+            futures.add(pool.submit(() -> {
+                start.await();
+                return pay(token, key, order, 2_000L).getResponse().getStatus();
+            }));
+        }
+        start.countDown();
+        List<Integer> statuses = new ArrayList<>();
+        for (Future<Integer> future : futures) {
+            statuses.add(future.get(60, java.util.concurrent.TimeUnit.SECONDS));
+        }
+        pool.shutdown();
+
+        assertThat(statuses).allMatch(s -> s == 200 || s == 409);
+        assertThat(statuses).contains(200);
+        assertThat(orderStatus(token, order)).isEqualTo("PAID");
+        assertThat(productStock(token, a)).isEqualTo(8);
+        assertThat(paymentRepository.countByOrderNumber(order)).isEqualTo(1);
     }
 
     @Test
