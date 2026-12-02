@@ -6,9 +6,14 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.example.mall.global.security.JwtProperties;
+import com.example.mall.global.security.JwtProvider;
 import com.example.mall.support.IntegrationTestBase;
 import jakarta.servlet.http.Cookie;
+import java.time.Duration;
+import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MvcResult;
@@ -16,6 +21,9 @@ import org.springframework.test.web.servlet.MvcResult;
 class AuthIntegrationTest extends IntegrationTestBase {
 
     private static final String PASSWORD = "password-1234";
+
+    @Autowired
+    private JwtProperties jwtProperties;
 
     @Test
     void signup_rejects_duplicate_email() throws Exception {
@@ -145,5 +153,39 @@ class AuthIntegrationTest extends IntegrationTestBase {
 
         mockMvc.perform(post("/api/auth/refresh"))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void order_and_payment_endpoints_reject_expired_and_tampered_tokens() throws Exception {
+        String email = uniqueEmail();
+        signup(email, PASSWORD);
+        MvcResult loginResult = login(email, PASSWORD);
+        String validAccess = json(loginResult, "$.accessToken");
+        String refreshToken = json(loginResult, "$.refreshToken");
+
+        JwtProvider expiredProvider = new JwtProvider(
+                new JwtProperties(jwtProperties.secret(), Duration.ofSeconds(-10), jwtProperties.refreshTtl()));
+        String expiredAccess = expiredProvider.createAccessToken(1L, email);
+
+        JwtProvider forgedProvider = new JwtProvider(
+                new JwtProperties("forged-secret-key-must-be-at-least-32-bytes!", Duration.ofMinutes(15), jwtProperties.refreshTtl()));
+        String forgedAccess = forgedProvider.createAccessToken(1L, email);
+
+        String tamperedSignature = validAccess.substring(0, validAccess.lastIndexOf('.') + 1) + "tampered";
+
+        for (String invalidToken : List.of(expiredAccess, forgedAccess, tamperedSignature, refreshToken)) {
+            mockMvc.perform(post("/api/orders")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + invalidToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"items\":[{\"productId\":1,\"quantity\":1}]}"))
+                    .andExpect(status().isUnauthorized());
+
+            mockMvc.perform(post("/api/payments")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + invalidToken)
+                            .header("Idempotency-Key", "auth-check-key")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"orderNumber\":\"order-1\",\"amount\":1000}"))
+                    .andExpect(status().isUnauthorized());
+        }
     }
 }
